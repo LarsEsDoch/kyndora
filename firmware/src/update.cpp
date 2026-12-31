@@ -39,7 +39,7 @@ void UpdateManager::saveAppliedVersion(const String& version) {
 }
 
 bool UpdateManager::isWiFiConnected() {
-    return (WiFiClass::status() == WL_CONNECTED);
+    return (WiFi.status() == WL_CONNECTED);
 }
 
 void UpdateManager::automaticCheckForUpdates() {
