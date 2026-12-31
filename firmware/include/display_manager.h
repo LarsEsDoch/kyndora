@@ -26,16 +26,16 @@ public:
     void setWifiState(WifiIconState state);
     void setTime(int hour, int minute);
     void setWeather(float temp, int code, bool isDay, bool windy);
-    void setMessage(const String& text);
-    void setDoodle(const String& hexString);
     void setMessage(const String& text, time_t timestamp = 0);
-    void loadState();
+    void setDoodle(const String& hexString);
     void setCountdownText(const String& text);
     void setLocationText(const String& text);
     void setLocationStale(bool stale);
     void setReturnTime(time_t timestamp);
     void updateCountdown();
 
+    void loadState();
+    
     void renderFull();
 
 private:
