@@ -39,6 +39,8 @@ public:
     bool hasNewReturnTime() const { return _hasNewReturnTime; }
     void clearNewReturnTimeFlag() { _hasNewReturnTime = false; }
     time_t getReturnTime() const { return _returnTime; }
+    
+    String fetchCurrentContent(const char* backendHost);
 
 private:
     void publishHeartbeat();

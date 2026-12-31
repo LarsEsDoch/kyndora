@@ -250,3 +250,23 @@ void MqttManager::publishButtonEvent(const String& action) {
     _client.publish(_buttonTopic.c_str(), 0, false, buffer, len);
     Serial.println("Button event published: " + action);
 }
+
+String MqttManager::fetchCurrentContent(const char* backendHost) {
+    if (WiFi.status() != WL_CONNECTED) return "";
+
+    HTTPClient http;
+    String url = "https://" + String(backendHost) + "/api/feed/device/" + _deviceId + "/current";
+    http.begin(url);
+    int httpCode = http.GET();
+
+    String json = "";
+    if (httpCode == HTTP_CODE_OK) {
+        json = http.getString();
+        _apiError = false;
+    } else {
+        Serial.printf("Content sync failed, HTTP %d\n", httpCode);
+        _apiError = true;
+    }
+    http.end();
+    return json;
+}
