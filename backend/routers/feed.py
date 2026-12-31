@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from paho.mqtt import publish
@@ -133,7 +134,7 @@ def get_latest_content_for_device(
     clean_mac = format_mac(mac_address)
     device = session.get(Device, clean_mac)
     if not device or not device.user_id:
-        raise HTTPException(status_code=4404, detail="Device or owner not found")
+        raise HTTPException(status_code=404, detail="Device or owner not found")
 
     statement = (
         select(ContentFeed)
@@ -157,3 +158,44 @@ def get_latest_content_for_device(
         "type": content_item.content_type,
         "payload": content_item.payload,
     }
+
+def _epoch(dt: datetime) -> int:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp())
+
+
+@router.get("/device/{mac_address}/current")
+def get_current_content_for_device(
+    mac_address: str, session: Session = Depends(get_session)
+):
+    device = session.get(Device, format_mac(mac_address))
+    if not device or not device.user_id:
+        raise HTTPException(status_code=404, detail="Device or owner not found")
+
+    base = select(ContentFeed).where(ContentFeed.receiver_id == device.user_id)
+    newest_first = (ContentFeed.created_at.desc(), ContentFeed.id.desc())
+
+    message = session.exec(
+        base.where(ContentFeed.content_type != "doodle").order_by(*newest_first)
+    ).first()
+    doodle = session.exec(
+        base.where(ContentFeed.content_type == "doodle").order_by(*newest_first)
+    ).first()
+
+    for item in (message, doodle):
+        if item and not item.is_displayed:
+            item.is_displayed = True
+            session.add(item)
+    session.commit()
+
+    def serialize(item):
+        if not item:
+            return None
+        return {
+            "id": item.id,
+            "payload": item.payload,
+            "timestamp": _epoch(item.created_at),
+        }
+
+    return {"message": serialize(message), "doodle": serialize(doodle)}
