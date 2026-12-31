@@ -1,4 +1,5 @@
 #include <HardwareSerial.h>
+#include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <Update.h>
