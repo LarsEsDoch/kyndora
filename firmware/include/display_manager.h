@@ -3,6 +3,7 @@
 #include <GxEPD2_BW.h>
 #include <ctime>
 #include "gdey/GxEPD2_420_GDEY042T81.h"
+#include "Preferences.h"
 
 enum WifiIconState {
     WIFI_ICON_NOT_SETUP,
@@ -27,6 +28,8 @@ public:
     void setWeather(float temp, int code, bool isDay, bool windy);
     void setMessage(const String& text);
     void setDoodle(const String& hexString);
+    void setMessage(const String& text, time_t timestamp = 0);
+    void loadState();
     void setCountdownText(const String& text);
     void setLocationText(const String& text);
     void setLocationStale(bool stale);
@@ -82,8 +85,7 @@ private:
     time_t _returnTime = 0;
 
     String _message = "";
-    bool _hasMessageTimestamp = false;
-    tm _messageTm{};
+    time_t _messageTs = 0;
 
     uint8_t _doodleBuffer[800] = {};
     bool _hasDoodle = false;
@@ -113,6 +115,10 @@ private:
     void paintImages();
     void paintCountdown();
     void paintLocation();
+
+    void saveWeather();
+    void saveMessage();
+    void saveDoodle();
 
     String buildFreshnessText();
     const uint8_t* selectWeatherIcon() const;

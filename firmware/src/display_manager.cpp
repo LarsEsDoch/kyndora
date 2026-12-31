@@ -14,6 +14,55 @@ void DisplayManager::begin() {
     _display.setTextColor(GxEPD_BLACK);
 }
 
+static constexpr const char* NVS_NS = "kyndora";
+
+void DisplayManager::loadState() {
+    Preferences prefs;
+    if (!prefs.begin(NVS_NS, true)) return;
+
+    if (prefs.isKey("w_temp")) {
+        _weatherTemp  = prefs.getFloat("w_temp", 0);
+        _weatherCode  = prefs.getInt("w_code", 0);
+        _weatherIsDay = prefs.getBool("w_day", true);
+        _weatherWindy = prefs.getBool("w_windy", false);
+        _hasWeather = true;
+    }
+
+    _message   = prefs.getString("msg", "");
+    _messageTs = (time_t)prefs.getULong64("msg_ts", 0);
+
+    if (prefs.getBytesLength("doodle") == sizeof(_doodleBuffer)) {
+        prefs.getBytes("doodle", _doodleBuffer, sizeof(_doodleBuffer));
+        _hasDoodle = true;
+    }
+    prefs.end();
+}
+
+void DisplayManager::saveWeather() {
+    Preferences prefs;
+    if (!prefs.begin(NVS_NS, false)) return;
+    prefs.putFloat("w_temp", _weatherTemp);
+    prefs.putInt("w_code", _weatherCode);
+    prefs.putBool("w_day", _weatherIsDay);
+    prefs.putBool("w_windy", _weatherWindy);
+    prefs.end();
+}
+
+void DisplayManager::saveMessage() {
+    Preferences prefs;
+    if (!prefs.begin(NVS_NS, false)) return;
+    prefs.putString("msg", _message);
+    prefs.putULong64("msg_ts", (uint64_t)_messageTs);
+    prefs.end();
+}
+
+void DisplayManager::saveDoodle() {
+    Preferences prefs;
+    if (!prefs.begin(NVS_NS, false)) return;
+    prefs.putBytes("doodle", _doodleBuffer, sizeof(_doodleBuffer));
+    prefs.end();
+}
+
 void DisplayManager::showSetupScreen() {
     _display.setFullWindow();
 
@@ -151,38 +200,50 @@ void DisplayManager::setTime(int hour, int minute) {
 }
 
 void DisplayManager::setWeather(float temp, int code, bool isDay, bool windy) {
+    const bool changed = !_hasWeather || temp != _weatherTemp || code != _weatherCode
+                         || isDay != _weatherIsDay || windy != _weatherWindy;
     _weatherTemp = temp;
     _weatherCode = code;
     _weatherIsDay = isDay;
     _weatherWindy = windy;
     _hasWeather = true;
+    if (!changed) return;
+    saveWeather();
     updateWeatherRow();
 }
 
-void DisplayManager::setMessage(const String& text) {
-    _message = text;
+void DisplayManager::setMessage(const String& text, time_t timestamp) {
+    const bool fromSync = timestamp != 0;
 
-    tm timeInfo{};
-    if (getLocalTime(&timeInfo)) {
-        _messageTm = timeInfo;
-        _hasMessageTimestamp = true;
+    if (fromSync && text == _message) {
+        if (_messageTs != timestamp) {
+            _messageTs = timestamp;
+            saveMessage();
+        }
+        return;
     }
 
+    _message = text;
+    _messageTs = fromSync ? timestamp : time(nullptr);
+    saveMessage();
     updateMessageRow();
     updateTopBar();
 }
 
 void DisplayManager::setDoodle(const String& hexString) {
-    if (hexString.length() != DOODLE_SIZE * DOODLE_SIZE / 8 * 2) {
-        return;
+    constexpr int BYTES = DOODLE_SIZE * DOODLE_SIZE / 8;
+    if (hexString.length() != BYTES * 2) return;
+
+    uint8_t decoded[BYTES];
+    for (int i = 0; i < BYTES; i++) {
+        decoded[i] = (uint8_t) strtol(hexString.substring(i * 2, i * 2 + 2).c_str(), NULL, 16);
     }
 
-    for (int i = 0; i < DOODLE_SIZE * DOODLE_SIZE / 8; i++) {
-        String hexByte = hexString.substring(i * 2, i * 2 + 2);
-        _doodleBuffer[i] = (uint8_t) strtol(hexByte.c_str(), NULL, 16);
-    }
+    if (_hasDoodle && memcmp(decoded, _doodleBuffer, BYTES) == 0) return;
 
+    memcpy(_doodleBuffer, decoded, BYTES);
     _hasDoodle = true;
+    saveDoodle();
     updateImagesRow();
 }
 
@@ -384,21 +445,22 @@ void DisplayManager::paintLocation() {
 }
 
 String DisplayManager::buildFreshnessText() {
-    if (!_hasMessageTimestamp) return "";
+    if (_messageTs == 0) return "";
 
     tm nowTm{};
-    if (!getLocalTime(&nowTm)) return "";
+    if (!getLocalTime(&nowTm, 0)) return "";
+
+    tm msgTm{};
+    localtime_r(&_messageTs, &msgTm);
 
     tm nowMidnight = nowTm;
-    nowMidnight.tm_hour = 0;
-    nowMidnight.tm_min = 0;
-    nowMidnight.tm_sec = 0;
+    nowMidnight.tm_hour = 0; nowMidnight.tm_min = 0; nowMidnight.tm_sec = 0;
+    nowMidnight.tm_isdst = -1;
     time_t nowMidnightEpoch = mktime(&nowMidnight);
 
-    tm msgMidnight = _messageTm;
-    msgMidnight.tm_hour = 0;
-    msgMidnight.tm_min = 0;
-    msgMidnight.tm_sec = 0;
+    tm msgMidnight = msgTm;
+    msgMidnight.tm_hour = 0; msgMidnight.tm_min = 0; msgMidnight.tm_sec = 0;
+    msgMidnight.tm_isdst = -1;
     time_t msgMidnightEpoch = mktime(&msgMidnight);
 
     long daysDiff = (long)((nowMidnightEpoch - msgMidnightEpoch) / 86400);
@@ -407,7 +469,7 @@ String DisplayManager::buildFreshnessText() {
     if (daysDiff == 1) return "Yesterday";
 
     char buffer[20];
-    sprintf(buffer, "%02d:%02d %02d.%02d.", _messageTm.tm_hour, _messageTm.tm_min, _messageTm.tm_mday, _messageTm.tm_mon + 1);
+    sprintf(buffer, "%02d:%02d %02d.%02d.", msgTm.tm_hour, msgTm.tm_min, msgTm.tm_mday, msgTm.tm_mon + 1);
     return String(buffer);
 }
 
