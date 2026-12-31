@@ -1,8 +1,5 @@
 #include "provisioning.hpp"
-#include <BLEDevice.h>
-#include <BLEServer.h>
-#include <BLEUtils.h>
-#include <BLE2902.h>
+#include <NimBLEDevice.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 
@@ -24,14 +21,16 @@ volatile bool ProvisioningManager::wifiConnected = false;
 bool ProvisioningManager::awaitingWifiForRegistration = false;
 uint32_t ProvisioningManager::wifiConnectAttemptStart = 0;
 
-BLEServer* pServer = nullptr;
+NimBLEServer* pServer = nullptr;
 
-class MyCallbacks : public BLECharacteristicCallbacks {
+class MyCallbacks : public NimBLECharacteristicCallbacks {
 public:
-    void onWrite(BLECharacteristic *pCharacteristic) {
-        String value = pCharacteristic->getValue().c_str();
+    void onWrite(NimBLECharacteristic* pCharacteristic, NimBLEConnInfo& connInfo) override {
+        std::string rawVal = pCharacteristic->getValue();
+        String value = String(rawVal.c_str());
+
         if (value.length() > 0) {
-            String uuid = pCharacteristic->getUUID().toString().c_str();
+            String uuid = String(pCharacteristic->getUUID().toString().c_str());
 
             if (uuid == CHAR_UUID_SSID) ProvisioningManager::tempSSID = value;
             if (uuid == CHAR_UUID_PASS) ProvisioningManager::tempPassword = value;
@@ -47,6 +46,8 @@ public:
         }
     }
 };
+
+static MyCallbacks charCallbacks;
 
 void ProvisioningManager::setReceivedData(String ssid, String pass, String token) {
     dataReceivedReady = true;
@@ -126,36 +127,35 @@ void ProvisioningManager::begin() {
 }
 
 void ProvisioningManager::startBLEServer() {
-    BLEDevice::init("Kyndora-Setup");
-    pServer = BLEDevice::createServer();
+    NimBLEDevice::init("Kyndora-Setup");
+    pServer = NimBLEDevice::createServer();
 
-    BLEService *pService = pServer->createService(SERVICE_UUID);
+    NimBLEService* pService = pServer->createService(SERVICE_UUID);
 
-    BLECharacteristic *pCharSSID = pService->createCharacteristic(CHAR_UUID_SSID, BLECharacteristic::PROPERTY_WRITE);
-    pCharSSID->setCallbacks(new MyCallbacks());
+    NimBLECharacteristic* pCharSSID = pService->createCharacteristic(CHAR_UUID_SSID, NIMBLE_PROPERTY::WRITE);
+    pCharSSID->setCallbacks(&charCallbacks);
 
-    BLECharacteristic *pCharPass = pService->createCharacteristic(CHAR_UUID_PASS, BLECharacteristic::PROPERTY_WRITE);
-    pCharPass->setCallbacks(new MyCallbacks());
+    NimBLECharacteristic* pCharPass = pService->createCharacteristic(CHAR_UUID_PASS, NIMBLE_PROPERTY::WRITE);
+    pCharPass->setCallbacks(&charCallbacks);
 
-    BLECharacteristic *pCharToken = pService->createCharacteristic(CHAR_UUID_TOKEN, BLECharacteristic::PROPERTY_WRITE);
-    pCharToken->setCallbacks(new MyCallbacks());
+    NimBLECharacteristic* pCharToken = pService->createCharacteristic(CHAR_UUID_TOKEN, NIMBLE_PROPERTY::WRITE);
+    pCharToken->setCallbacks(&charCallbacks);
 
     pService->start();
 
-    BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
+    NimBLEAdvertising* pAdvertising = NimBLEDevice::getAdvertising();
     pAdvertising->addServiceUUID(SERVICE_UUID);
-    pAdvertising->setScanResponse(true);
+    pAdvertising->setName("Kyndora-Setup");
+    pAdvertising->enableScanResponse(true);
 
-    pAdvertising->setMinPreferred(0x06);
-    pAdvertising->setMinPreferred(0x12);
+    pAdvertising->start();
 
-    BLEDevice::startAdvertising();
-
-    Serial.println("BLE Server started. Waiting for Flutter App...");
+    Serial.println("NimBLE Server started. Waiting for Flutter App...");
 }
 
 void ProvisioningManager::stopBLEServer() {
-    BLEDevice::deinit(true);
+    NimBLEDevice::deinit(true);
+    pServer = nullptr;
     Serial.println("BLE stopped.");
 }
 

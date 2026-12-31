@@ -35,7 +35,7 @@ public:
     void updateCountdown();
 
     void loadState();
-    
+
     void renderFull();
 
 private:
