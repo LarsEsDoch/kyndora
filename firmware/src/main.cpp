@@ -95,6 +95,39 @@ void handlePowerButtonReset() {
     }
 }
 
+bool contentSynced = false;
+uint8_t contentSyncAttempts = 0;
+uint32_t lastContentSyncAttempt = 0;
+bool wasMqttConnected = false;
+constexpr uint32_t CONTENT_SYNC_RETRY_MS = 30000;
+constexpr uint8_t CONTENT_SYNC_MAX_ATTEMPTS = 5;
+
+void saveLedMode(const char* mode) {
+    Preferences prefs;
+    prefs.begin("kyndora", false);
+    prefs.putString("led_mode", mode);
+    prefs.end();
+}
+
+bool syncCurrentContent() {
+    String json = mqttManager.fetchCurrentContent("api.bogatzhome.com");
+    if (json.length() == 0) return false;
+
+    JsonDocument doc;
+    if (deserializeJson(doc, json)) return false;
+
+    if (doc["doodle"].is<JsonObject>()) {
+        displayManager.setDoodle(doc["doodle"]["payload"].as<String>());
+    }
+    if (doc["message"].is<JsonObject>()) {
+        displayManager.setMessage(
+            doc["message"]["payload"].as<String>(),
+            (time_t)doc["message"]["timestamp"].as<int64_t>()
+        );
+    }
+    return true;
+}
+
 void setup() {
     Serial.begin(115200);
 
@@ -114,9 +147,14 @@ void setup() {
         savedMqttUser = preferences.getString("mqtt_user", "");
         savedMqttPass = preferences.getString("mqtt_pass", "");
         savedReturnTime = (time_t)preferences.getULong64("return_time", 0);
+        String ledMode = preferences.getString("led_mode", "warm_white");
         Serial.printf("Loaded return time of %llu\n", (unsigned long long) savedReturnTime);
         preferences.end();
 
+        if (ledMode == "rainbow") lightManager.setRainbowMode();
+
+        displayManager.loadState();
+        displayManager.renderFull();
         displayManager.setWifiState(getCurrentWifiIconState());
     } else {
         displayManager.showSetupScreen();
@@ -199,6 +237,21 @@ void loop() {
         mqttManager.begin(deviceId, savedMqttUser, savedMqttPass);
     }
 
+    const bool mqttUp = mqttManager.isConnected();
+    if (mqttUp && !wasMqttConnected) {
+        contentSynced = false;
+        contentSyncAttempts = 0;
+        lastContentSyncAttempt = 0;
+    }
+    wasMqttConnected = mqttUp;
+
+    if (!contentSynced && contentSyncAttempts < CONTENT_SYNC_MAX_ATTEMPTS &&
+        (lastContentSyncAttempt == 0 || now - lastContentSyncAttempt >= CONTENT_SYNC_RETRY_MS)) {
+        lastContentSyncAttempt = now;
+        contentSyncAttempts++;
+        contentSynced = syncCurrentContent();
+        }
+
     if (buttonManager.hasMissYouPressed()) {
         mqttManager.publishButtonEvent("miss_you");
     }
@@ -210,8 +263,10 @@ void loop() {
 
         if (lightCommand == "rainbow") {
             lightManager.setRainbowMode();
+            saveLedMode("rainbow");
         } else if (lightCommand == "warm_white") {
             lightManager.setWarmWhiteMode();
+            saveLedMode("warm_white");
         } else if (lightCommand == "miss_you") {
             lightManager.playMissYouAnimation();
         }
